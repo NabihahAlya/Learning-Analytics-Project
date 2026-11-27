@@ -1,0 +1,22 @@
+PETUNJUK DATA OULAD
+===================
+
+1. Dataset default
+   data/oulad_merged.csv sudah berisi 32.593 baris hasil penggabungan OULAD
+   (studentInfo + agregasi studentVle + agregasi studentAssessment/assessments
+   + date_registration dari studentRegistration). Centang
+   "Gunakan Dataset Default OULAD" di sidebar untuk memakainya.
+
+2. Mengunggah arsip asli
+   Unduh "open+university+learning+analytics+dataset.zip" dari
+   https://archive.ics.uci.edu/dataset/349/open+university+learning+analytics+dataset
+   lalu unggah apa adanya (tidak perlu diekstrak) lewat sidebar setelah
+   menghapus centang dataset default. Arsip minimal harus memuat:
+     - studentInfo.csv
+     - studentVle.csv
+     - studentAssessment.csv
+     - assessments.csv   (peta id_assessment -> modul & presentasi)
+   studentRegistration.csv bersifat opsional.
+
+3. Membangun ulang oulad_merged.csv dari arsip atau folder hasil ekstraksi
+   python -m src.data_loader path/ke/open+university+learning+analytics+dataset.zip

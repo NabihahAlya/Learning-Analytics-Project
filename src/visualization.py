@@ -153,8 +153,8 @@ def tradeoff_scatter(table: pd.DataFrame, perf_metric: str, threshold: float) ->
     )
     y = table[perf_metric].astype(float)
     pad = max(float(np.nanmax(y) - np.nanmin(y)) * 0.25, 0.02) if y.notna().any() else 0.05
-    fig.update_xaxes(title="Demographic Parity Difference (lebih kecil = lebih adil)", range=[0, xmax])
-    fig.update_yaxes(title=f"{perf_metric} (lebih besar = lebih baik)",
+    fig.update_xaxes(title="Demographic Parity Difference (makin kecil makin adil)", range=[0, xmax])
+    fig.update_yaxes(title=f"{perf_metric} (makin besar makin baik)",
                      range=[float(np.nanmin(y)) - pad, float(np.nanmax(y)) + pad] if y.notna().any() else None)
     return _style(fig, 380, legend=False)
 
@@ -189,7 +189,7 @@ def confusion_heatmap(cm: np.ndarray, labels: list[str], title: str) -> go.Figur
         z=pct, x=labels, y=labels, zmin=0, zmax=1, colorscale=SEQUENTIAL, showscale=False,
         text=text, texttemplate="%{text}", xgap=2, ygap=2,
         textfont=dict(size=11),
-        hovertemplate="Aktual %{y} → Prediksi %{x}<br>%{text}<extra></extra>",
+        hovertemplate="Aktual %{y}, diprediksi %{x}<br>%{text}<extra></extra>",
     ))
     fig.update_yaxes(autorange="reversed", title="Aktual", gridcolor="rgba(0,0,0,0)")
     fig.update_xaxes(title="Prediksi", gridcolor="rgba(0,0,0,0)")

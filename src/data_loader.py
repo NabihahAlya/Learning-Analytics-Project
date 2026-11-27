@@ -57,39 +57,41 @@ DATA_DICTIONARY = {
     "id_student": ("studentInfo", "Kunci",
                    "Nomor identitas unik mahasiswa. Tidak dipakai sebagai fitur."),
     "code_module": ("studentInfo", "Kunci / fitur kategorikal",
-                    "Kode modul (mata kuliah), 7 modul: AAA–GGG. Variabel pemisah pada Module Split."),
+                    "Kode modul atau mata kuliah. Terdapat 7 modul, yaitu AAA sampai GGG. Dipakai sebagai pemisah pada Module Split."),
     "code_presentation": ("studentInfo", "Kunci / penanda semester",
-                          "Kode presentasi: tahun + B (mulai Februari) atau J (mulai Oktober). "
-                          "Variabel pemisah pada Temporal Split."),
-    "gender": ("studentInfo", "Atribut sensitif", "Jenis kelamin mahasiswa (F/M)."),
+                          "Kode periode, terdiri dari tahun diikuti huruf B untuk periode yang dimulai Februari "
+                          "atau J untuk periode yang dimulai Oktober. Dipakai sebagai pemisah pada Temporal Split."),
+    "gender": ("studentInfo", "Atribut sensitif", "Jenis kelamin mahasiswa, F untuk perempuan dan M untuk laki-laki."),
     "region": ("studentInfo", "Fitur kategorikal",
                "Wilayah geografis tempat tinggal mahasiswa selama presentasi modul."),
     "highest_education": ("studentInfo", "Atribut sensitif",
                           "Tingkat pendidikan tertinggi saat masuk ke presentasi modul."),
     "imd_band": ("studentInfo", "Atribut sensitif",
-                 "Band Index of Multiple Deprivation tempat tinggal (0-10% = paling tertinggal). "
-                 "Proksi status sosial-ekonomi; nilai '?' pada data asli dibaca sebagai kosong."),
-    "age_band": ("studentInfo", "Atribut sensitif", "Kelompok usia mahasiswa (0-35, 35-55, 55<=)."),
+                 "Kelompok Index of Multiple Deprivation dari tempat tinggal mahasiswa. Kelompok 0-10% adalah "
+                 "wilayah paling tertinggal. Dipakai sebagai gambaran status sosial ekonomi. Nilai yang tidak "
+                 "diketahui pada data asli dianggap kosong."),
+    "age_band": ("studentInfo", "Atribut sensitif", "Kelompok usia mahasiswa, yaitu di bawah 35 tahun, 35 sampai 55 tahun, dan 55 tahun ke atas."),
     "num_of_prev_attempts": ("studentInfo", "Fitur numerik",
                              "Berapa kali mahasiswa pernah mengambil modul ini sebelumnya."),
     "studied_credits": ("studentInfo", "Fitur numerik",
                         "Total kredit modul yang sedang diambil mahasiswa."),
     "disability": ("studentInfo", "Atribut sensitif",
-                   "Apakah mahasiswa mendeklarasikan disabilitas (Y/N)."),
+                   "Menunjukkan apakah mahasiswa menyatakan memiliki disabilitas, Y untuk ya dan N untuk tidak."),
     "date_registration": ("studentRegistration", "Fitur numerik",
-                          "Hari registrasi relatif terhadap awal presentasi (negatif = sebelum mulai). "
-                          "date_unregistration tidak diambil karena membocorkan label Withdrawn."),
+                          "Selisih hari antara registrasi dan awal periode. Nilai negatif berarti mahasiswa mendaftar "
+                          "sebelum periode dimulai. Kolom date_unregistration tidak dipakai karena membocorkan label Withdrawn."),
     "total_vle_clicks": ("studentVle (agregasi)", "Fitur aktivitas",
-                         "sum(sum_click) seluruh interaksi VLE per mahasiswa-modul-presentasi; "
-                         "0 = tidak pernah mengakses VLE. Mencakup seluruh durasi presentasi."),
-    "avg_assessment_score": ("studentAssessment + assessments (agregasi)", "Fitur asesmen",
-                             "mean(score) asesmen per mahasiswa-modul-presentasi (0–100, <40 = gagal). "
-                             "Kosong = tidak ada asesmen yang dikumpulkan. Dibuang pada skenario Early Warning."),
+                         "Total klik pada materi belajar daring (VLE) untuk setiap mahasiswa, modul, dan periode. "
+                         "Nilai 0 berarti mahasiswa tidak pernah membuka VLE. Mencakup seluruh durasi periode."),
+    "avg_assessment_score": ("studentAssessment dan assessments (agregasi)", "Fitur asesmen",
+                             "Rata-rata nilai asesmen untuk setiap mahasiswa, modul, dan periode, dengan rentang 0 sampai 100. "
+                             "Nilai di bawah 40 berarti gagal. Kosong berarti mahasiswa tidak mengumpulkan asesmen. "
+                             "Kolom ini tidak dipakai pada skenario Early Warning."),
     "final_result": ("studentInfo", "Sumber label target",
-                     "Hasil akhir: Distinction, Pass, Fail, Withdrawn."),
+                     "Hasil akhir mahasiswa, yaitu Distinction, Pass, Fail, atau Withdrawn."),
     "target": ("Turunan", "Label target",
-               "Biner: Pass/Distinction = 1, Fail/Withdrawn = 0. Multi-kelas: "
-               "0 = Withdrawn, 1 = Fail, 2 = Pass, 3 = Distinction."),
+               "Pada mode biner, Pass dan Distinction bernilai 1, sedangkan Fail dan Withdrawn bernilai 0. "
+               "Pada mode multi-kelas, Withdrawn bernilai 0, Fail 1, Pass 2, dan Distinction 3."),
 }
 
 
@@ -174,6 +176,35 @@ def _read_raw_table(name: str, src) -> pd.DataFrame:
     return _read_student_vle(src) if name == "studentVle" else _read_csv(src)
 
 
+def _metadata_for_table(name: str, filename: str, table: pd.DataFrame,
+                        columns: list[str], status: str, sample: pd.DataFrame | None = None) -> dict:
+    """Buat record metadata untuk tabel yang sudah dibaca oleh pipeline."""
+    return {
+        "name": filename,
+        "rows": len(table),
+        "columns_count": len(columns),
+        "columns": columns,
+        "sample": (sample if sample is not None else table.head(5)).copy(),
+        "status": status,
+    }
+
+
+def _integrated_metadata(df: pd.DataFrame, filename: str = "oulad_merged.csv") -> dict:
+    """Metadata untuk CSV terpadu/default yang tidak memiliki arsip mentah."""
+    return {
+        "mode": "integrated",
+        "csv_files": [filename],
+        "files": [{
+            "name": filename,
+            "rows": len(df),
+            "columns_count": len(df.columns),
+            "columns": list(df.columns),
+            "sample": df.head(5).copy(),
+            "status": "Data ini sudah dalam bentuk gabungan, sehingga tidak ada berkas mentah yang diproses pada sesi ini.",
+        }],
+    }
+
+
 def validate_merged(df: pd.DataFrame) -> pd.DataFrame:
     missing = [c for c in REQUIRED_MERGED if c not in df.columns]
     if missing:
@@ -189,8 +220,8 @@ def validate_merged(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def load_from_zip(data: bytes) -> pd.DataFrame:
-    """Baca arsip .zip OULAD (boleh berisi subfolder) lalu gabungkan di memori."""
+def load_from_zip(data: bytes, return_metadata: bool = False):
+    """Baca arsip .zip OULAD dan, bila diminta, kembalikan metadata lineage."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as e:
@@ -206,7 +237,9 @@ def load_from_zip(data: bytes) -> pd.DataFrame:
             # arsip berisi satu CSV terpadu
             if len(csvs) == 1:
                 with zf.open(next(iter(csvs.values()))) as fh:
-                    return validate_merged(_read_csv(fh))
+                    merged = validate_merged(_read_csv(fh))
+                result = (merged, _integrated_metadata(merged, next(iter(csvs))))
+                return result if return_metadata else merged
             raise DataIngestionError(
                 "studentInfo.csv tidak ditemukan di dalam arsip. Isi arsip: "
                 + (", ".join(sorted(csvs)) or "(tidak ada CSV)"))
@@ -218,17 +251,52 @@ def load_from_zip(data: bytes) -> pd.DataFrame:
                 "Gunakan arsip OULAD lengkap dari UCI Machine Learning Repository.")
 
         tables = {}
+        metadata = {
+            "mode": "zip",
+            "csv_files": sorted(csvs),
+            "files": [],
+        }
+        statuses = {
+            "studentInfo": "Tabel induk yang memuat profil mahasiswa dan hasil akhir.",
+            "studentVle": (
+                "Jumlah klik pada setiap aktivitas dihitung untuk tiap mahasiswa, modul, dan periode. "
+                "Hasilnya ditambahkan ke tabel induk."
+            ),
+            "studentAssessment": (
+                "Nilai rerata asesmen dihitung untuk setiap mahasiswa, modul, dan periode setelah "
+                "pencocokan dengan berkas assessments.csv. Hasilnya ditambahkan ke tabel induk."
+            ),
+            "assessments": "Berkas referensi untuk mencocokkan nomor asesmen dengan kode modul dan periode.",
+            "studentRegistration": (
+                "Informasi tambahan mengenai tanggal registrasi. Data ditambahkan ke tabel induk."
+            ),
+        }
         for name, fname in RAW_FILES.items():
             if fname in csvs:
                 with zf.open(csvs[fname]) as fh:
+                    columns = list(_read_csv(fh, nrows=0).columns)
+                with zf.open(csvs[fname]) as fh:
+                    sample = _read_csv(fh, nrows=5)
+                with zf.open(csvs[fname]) as fh:
                     tables[name] = _read_raw_table(name, fh)
+                metadata["files"].append(_metadata_for_table(
+                    name, fname, tables[name], columns, statuses[name], sample))
 
-    return merge_oulad(
+        known_paths = {csvs[RAW_FILES[name]] for name in RAW_FILES if RAW_FILES[name] in csvs}
+        for fname in sorted(set(csvs.values()) - known_paths):
+            with zf.open(fname) as fh:
+                extra = _read_csv(fh)
+            metadata["files"].append(_metadata_for_table(
+                "other", posixpath.basename(fname), extra, list(extra.columns),
+                "Informasi tambahan yang tidak digunakan dalam penggabungan."))
+
+    merged = merge_oulad(
         tables["studentInfo"],
         aggregate_vle(tables["studentVle"]),
         aggregate_assessment(tables["studentAssessment"], tables["assessments"]),
         tables.get("studentRegistration"),
     )
+    return (merged, metadata) if return_metadata else merged
 
 
 def load_from_folder(folder: str | Path) -> pd.DataFrame:
@@ -248,12 +316,15 @@ def load_from_folder(folder: str | Path) -> pd.DataFrame:
     )
 
 
-def load_uploaded(name: str, data: bytes) -> pd.DataFrame:
+def load_uploaded(name: str, data: bytes, return_metadata: bool = False):
     """Titik masuk untuk berkas dari st.file_uploader (.zip atau .csv)."""
     if name.lower().endswith(".zip"):
-        return load_from_zip(data)
+        return load_from_zip(data, return_metadata=return_metadata)
     if name.lower().endswith(".csv"):
-        return validate_merged(_read_csv(io.BytesIO(data)))
+        merged = validate_merged(_read_csv(io.BytesIO(data)))
+        if return_metadata:
+            return merged, _integrated_metadata(merged, name)
+        return merged
     raise DataIngestionError("Format berkas tidak didukung. Gunakan .zip atau .csv.")
 
 

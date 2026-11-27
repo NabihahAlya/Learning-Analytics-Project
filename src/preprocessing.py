@@ -52,7 +52,7 @@ CATEGORY_ORDER = {
     "gender": ["F", "M"],
 }
 
-TARGET_MODES = {"binary": "Biner (0/1)", "multiclass": "Multi-kelas (4 Kelas)"}
+TARGET_MODES = {"binary": "Biner", "multiclass": "Multiclass"}
 TIMING_MODES = {"early": "Early Warning (Tanpa Nilai Asesmen)",
                 "progressive": "Progressive Tracking (Dengan Nilai Asesmen)"}
 SPLIT_MODES = {"random": "Random Split", "temporal": "Temporal / Semester Split",
@@ -181,16 +181,16 @@ def split_data(df: pd.DataFrame, strategy: str, *, test_size: float = 0.2,
     if len(tr) == 0 or len(te) == 0:
         raise ValueError(f"Data latih atau data uji kosong untuk {label} yang dipilih.")
     if df.loc[tr, TARGET].nunique() < 2:
-        raise ValueError("Data latih hanya memuat satu kelas target; model tidak dapat dilatih.")
+        raise ValueError("Data latih hanya memuat satu kelas target, sehingga model tidak dapat dilatih.")
     return tr, te
 
 
 def describe_split(strategy: str, *, test_size=None, random_state=None,
                    train_values=(), test_values=()) -> str:
     if strategy == "random":
-        return f"Random (test {test_size:.0%}, seed {random_state})"
+        return f"Random, uji {test_size:.0%}, seed {random_state}"
     kind = "Temporal" if strategy == "temporal" else "Module"
-    return f"{kind}: {'+'.join(train_values)} → {'+'.join(test_values)}"
+    return f"{kind}, latih {', '.join(train_values)}, uji {', '.join(test_values)}"
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""OULAD Fairness & Performance Data Mining Testbed.
+"""Learning Analytics.
 
 Platform riset interaktif untuk mengukur performa model prediksi kelulusan
 mahasiswa pada Open University Learning Analytics Dataset (OULAD) sekaligus
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import importlib
 import json
 from datetime import datetime
 from pathlib import Path
@@ -25,7 +26,7 @@ from src import modeling as md
 from src import preprocessing as pp
 from src import visualization as viz
 
-APP_TITLE = "OULAD Fairness & Performance Data Mining Testbed"
+APP_TITLE = "Learning Analytics"
 RESEARCH_TITLE = ("Analisis Pengaruh Skenario Pembagian Data terhadap Algorithmic Fairness pada "
                   "Sistem Prediksi Performa Akademik Mahasiswa Berbasis Machine Learning")
 ROOT = Path(__file__).resolve().parent
@@ -63,9 +64,9 @@ st.markdown("""
 .status-banner.fair .sb-title {color:#166534;}
 .status-banner.unfair .sb-title {color:#991B1B;}
 .status-banner .sb-text {color:#1E293B; font-size:.9rem; margin:2px 0 0;}
-.scenario-bar {color:#475569; font-size:.85rem; background:#F4F6FA; border-radius:8px;
-               padding:8px 12px; margin:0 0 8px;}
-.scenario-bar b {color:#1E293B;}
+div[data-testid="stExpander"] {margin-top:1.25rem; margin-bottom:1rem;}
+div[data-testid="stExpander"] details > summary {padding:0.9rem 1.25rem;}
+div[data-testid="stExpanderDetails"] {padding:1.5rem 1.75rem 1.75rem !important;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -86,7 +87,7 @@ def metric_card(label: str, value: str, sub: str | None = None, status: bool | N
     if status is not None:
         cls = " is-fair" if status else " is-unfair"
         badge = (f'<span class="mc-badge {"fair" if status else "unfair"}">'
-                 f'{"≤ ambang" if status else "> ambang"}</span>')
+                 f'{"di bawah ambang" if status else "melebihi ambang"}</span>')
     sub_html = f'<p class="mc-sub">{sub}</p>' if sub else ""
     st.markdown(f'<div class="metric-card{cls}"><p class="mc-label">{label}{badge}</p>'
                 f'<p class="mc-value">{value}</p>{sub_html}</div>', unsafe_allow_html=True)
@@ -107,13 +108,23 @@ def chart(fig, key: str | None = None) -> None:
 # Data (di-cache agar pipeline pembacaan hanya dieksekusi sekali)
 # =============================================================================
 @st.cache_data(show_spinner=False)
-def load_default_dataset(path: str, mtime: float) -> pd.DataFrame:
-    return dl.load_merged_csv(path)
+def load_default_dataset(path: str, mtime: float):
+    df = dl.load_merged_csv(path)
+    return df, dl._integrated_metadata(df)
 
 
 @st.cache_data(show_spinner=False, max_entries=3)
-def load_uploaded_dataset(file_key: str, name: str, _upload) -> pd.DataFrame:
-    return dl.load_uploaded(name, _upload.getvalue())
+def load_uploaded_dataset(file_key: str, name: str, _upload):
+    payload = _upload.getvalue()
+    try:
+        return dl.load_uploaded(name, payload, return_metadata=True)
+    except TypeError as exc:
+        # Streamlit dapat mempertahankan modul import lama saat hanya app.py
+        # yang memicu rerun. Muat ulang producer agar signature terbaru dipakai.
+        if "return_metadata" not in str(exc):
+            raise
+        importlib.reload(dl)
+        return dl.load_uploaded(name, payload, return_metadata=True)
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
@@ -151,8 +162,8 @@ def build_dictionary(raw: pd.DataFrame, df: pd.DataFrame, target_mode: str) -> p
         source, role, desc = dl.DATA_DICTIONARY.get(
             col, ("Berkas unggahan", "–", "Kolom tambahan dari berkas unggahan."))
         if col == pp.TARGET:
-            desc = ("Biner: Pass/Distinction = 1, Fail/Withdrawn = 0." if target_mode == "binary" else
-                    "Multi-kelas: 0 = Withdrawn, 1 = Fail, 2 = Pass, 3 = Distinction.")
+            desc = ("Biner. Pass dan Distinction diberi nilai 1, sedangkan Fail dan Withdrawn diberi nilai 0." if target_mode == "binary" else
+                    "Multi-kelas. Withdrawn bernilai 0, Fail bernilai 1, Pass bernilai 2, dan Distinction bernilai 3.")
         if pd.api.types.is_integer_dtype(s):
             dtype = "integer"
         elif pd.api.types.is_numeric_dtype(s):
@@ -165,44 +176,106 @@ def build_dictionary(raw: pd.DataFrame, df: pd.DataFrame, target_mode: str) -> p
     return pd.DataFrame(rows)
 
 
+def render_ingestion_summary(metadata: dict) -> None:
+    """Tampilkan inventaris file mentah dan lineage yang menghasilkan dataset aktif."""
+    files = metadata.get("files", [])
+    if metadata.get("mode") == "integrated":
+        st.info(
+            "Dataset yang dimuat adalah versi terintegrasi, dengan 32.593 baris dan 15 kolom. "
+            "Arsip mentah tidak diunggah pada sesi ini. Data ini disusun dengan studentInfo "
+            "sebagai tabel induk, lalu ditambah ringkasan klik dari studentVle dan rerata nilai "
+            "dari studentAssessment yang dicocokkan melalui assessments."
+        )
+
+    inventory = pd.DataFrame([
+        {
+            "Nama File": item["name"],
+            "Jumlah Baris": item["rows"],
+            "Jumlah Kolom": item["columns_count"],
+            "Daftar Kolom Asli": ", ".join(item["columns"]),
+            "Keterangan Penggunaan": item["status"],
+        }
+        for item in files
+    ])
+    st.markdown("##### Inventaris Berkas Mentah dalam Arsip")
+    st.dataframe(
+        inventory,
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Nama File": st.column_config.TextColumn(width="medium"),
+            "Jumlah Baris": st.column_config.NumberColumn(width="small"),
+            "Jumlah Kolom": st.column_config.NumberColumn(width="small"),
+            "Daftar Kolom Asli": st.column_config.TextColumn(width="large"),
+            "Keterangan Penggunaan": st.column_config.TextColumn(width="large"),
+        },
+    )
+
+    st.markdown("##### Skema Alur Penggabungan Data")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        metric_card("Tabel Induk", "studentInfo.csv", "Profil mahasiswa dan hasil akhir.")
+    with c2:
+        metric_card("Total Klik Aktivitas", "total_vle_clicks", "Jumlah klik dari aktivitas belajar.")
+    with c3:
+        metric_card("Nilai Asesmen", "avg_assessment_score", "Rerata nilai pada seluruh asesmen.")
+    st.caption(
+        "Penggabungan data menggunakan identitas mahasiswa, kode modul, dan periode. "
+        "Nilai asesmen dicocokkan dengan berkas assessments.csv menggunakan nomor asesmen "
+        "agar kode modul dan periode dapat diketahui."
+    )
+
+    preview_items = [item for item in files if item["name"].lower() in {
+        "studentinfo.csv", "studentvle.csv", "studentassessment.csv"
+    }]
+    if preview_items:
+        names = [item["name"] for item in preview_items]
+        selected_name = st.selectbox("Pilih tabel mentah untuk preview", names,
+                                     key="raw_table_preview")
+        selected = next(item for item in preview_items if item["name"] == selected_name)
+        st.caption("Kolom asli: " + ", ".join(selected["columns"]))
+        st.dataframe(selected["sample"], hide_index=True, width="stretch")
+
+
 # =============================================================================
 # State
 # =============================================================================
 st.session_state.setdefault("run", None)
 st.session_state.setdefault("exp_log", [])
+st.session_state.setdefault("experiment_started", False)
+st.session_state.setdefault("experiment_source_key", None)
 
 
 # =============================================================================
 # SIDEBAR: EXPERIMENT & PIPELINE CONFIGURATION
 # =============================================================================
 with st.sidebar:
-    st.markdown("## Experiment & Pipeline Configuration")
+    st.markdown("## Experiment Configuration")
 
     # ---- 1. Data source -------------------------------------------------------
     st.markdown("#### 1. Data Source")
     upload = st.file_uploader(
-        "Upload .zip / .csv File", type=["zip", "csv"],
+        "Upload File", type=["zip", "csv"],
         help="Arsip .zip asli OULAD dari UCI (studentInfo, studentVle, studentAssessment, "
              "assessments, opsional studentRegistration) atau CSV terpadu hasil penggabungan.")
     has_default = DEFAULT_DATA.exists()
     use_default = st.checkbox(
-        "Gunakan Dataset Default OULAD", value=has_default, disabled=not has_default,
+        "Gunakan Dataset Default OULAD", value=False, disabled=not has_default,
         help="Memuat data/oulad_merged.csv (32.593 baris hasil penggabungan OULAD). "
              "Hapus centang untuk memakai berkas yang Anda unggah.")
-    st.markdown(f"Link: [UCI OULAD Repository]({UCI_URL})")
 
-    raw, source_label, source_key, load_error = None, "", "", None
+    raw, ingestion_metadata, source_label, source_key, load_error = None, None, "", "", None
     if use_default and has_default:
         mtime = DEFAULT_DATA.stat().st_mtime
-        raw = load_default_dataset(str(DEFAULT_DATA), mtime)
+        raw, ingestion_metadata = load_default_dataset(str(DEFAULT_DATA), mtime)
         source_label, source_key = "Dataset default OULAD", f"default:{mtime}"
         if upload is not None:
             st.caption("Berkas unggahan diabaikan selama dataset default dicentang.")
     elif upload is not None:
         file_key = f"{upload.name}:{upload.size}:{upload.file_id}"
         try:
-            with st.spinner("Membaca, mengagregasi, dan menggabungkan tabel OULAD..."):
-                raw = load_uploaded_dataset(file_key, upload.name, upload)
+            with st.spinner("Memproses..."):
+                raw, ingestion_metadata = load_uploaded_dataset(file_key, upload.name, upload)
             source_label, source_key = upload.name, file_key
         except dl.DataIngestionError as e:
             load_error = str(e)
@@ -212,9 +285,15 @@ with st.sidebar:
     if load_error:
         st.error(load_error)
     elif raw is not None:
-        st.caption(f"Aktif: **{source_label}** · {len(raw):,} baris × {raw.shape[1]} kolom")
+        st.caption(f"Berhasil diproses")
 
     if raw is not None:
+        # Sumber data baru harus memulai eksperimen dari keadaan kosong.
+        if st.session_state["experiment_source_key"] != source_key:
+            st.session_state["experiment_source_key"] = source_key
+            st.session_state["experiment_started"] = False
+            st.session_state["run"] = None
+
         # ---- 2. Target & leakage ----------------------------------------------
         st.divider()
         st.markdown("#### 2. Target & Leakage Configuration")
@@ -255,7 +334,7 @@ with st.sidebar:
         st.markdown("#### 4. Fairness Audit Configuration")
         sensitive_attr = st.selectbox("Sensitif Atribut", pp.SENSITIVE_ATTRIBUTES)
         threshold = st.slider("Fairness Threshold", 0.05, 0.25, 0.10, 0.01,
-                              help="Batas toleransi disparitas. Model dinyatakan adil bila DPD ≤ ambang.")
+                              help="Batas toleransi disparitas. Model dinyatakan adil bila nilai DPD tidak melebihi ambang ini.")
 
         # ---- 5. Preprocessing -------------------------------------------------
         st.divider()
@@ -263,6 +342,17 @@ with st.sidebar:
         imputation = st.selectbox("Missing Value Imputation", list(pp.IMPUTATION_MODES),
                                   format_func=pp.IMPUTATION_MODES.get)
         scaler = st.selectbox("Feature Scaler", list(pp.SCALERS), index=2)
+
+        st.divider()
+        if st.button(
+            "Jalankan Eksperimen",
+            type="primary",
+            use_container_width=True,
+            help="Tampilkan data, siapkan pipeline, dan aktifkan seluruh hasil setelah konfigurasi selesai.",
+        ):
+            st.session_state["experiment_started"] = True
+            st.session_state["run"] = None
+            st.rerun()
 
 
 # =============================================================================
@@ -272,9 +362,8 @@ st.title(APP_TITLE)
 st.caption(RESEARCH_TITLE)
 
 if raw is None:
-    st.info("Centang **Gunakan Dataset Default OULAD** atau unggah arsip .zip OULAD / CSV terpadu "
-            f"di sidebar untuk memulai. Dataset asli tersedia di [UCI Machine Learning Repository]({UCI_URL}) "
-            f"dan [Open University]({OU_URL}).")
+    st.info("Centang **Gunakan Dataset Default OULAD** atau unggah dataset "
+            f"untuk memulai. Dataset asli tersedia di [UCI Machine Learning Repository]({UCI_URL}) ")
     st.stop()
 
 df = pp.add_target(raw, target_mode)
@@ -282,14 +371,6 @@ labels = pp.target_labels(target_mode)
 outcome = df[pp.TARGET].map(labels)
 outcome_order = list(viz.OUTCOME_COLORS[target_mode])
 split_desc = pp.describe_split(split, **split_params)
-
-st.markdown(
-    f'<div class="scenario-bar"><b>Data:</b> {esc(source_label)} ({len(df):,} baris) · '
-    f'<b>Target:</b> {esc(pp.TARGET_MODES[target_mode])} · '
-    f'<b>Timing:</b> {esc(pp.TIMING_MODES[timing].split(" (")[0])} · '
-    f'<b>Split:</b> {esc(split_desc)} · '
-    f'<b>Atribut sensitif:</b> {esc(sensitive_attr)} (ambang {threshold:.2f})</div>',
-    unsafe_allow_html=True)
 
 tab1, tab2, tab3, tab4, tab5 = st.tabs(
     ["Overview", "EDA", "Preprocessing", "Modeling", "Evaluation & Fairness Audit"])
@@ -312,9 +393,12 @@ with tab1:
     with c[3]:
         metric_card("Overall Pass Rate", f"{pass_rate:.1%}", "Pass + Distinction")
 
-    st.subheader("Kamus Data")
-    st.caption("Satu baris = satu mahasiswa pada satu presentasi modul "
-               "(kunci: id_student, code_module, code_presentation).")
+    with st.expander("Arsitektur dan Ringkasan Penggabungan Berkas Dataset", expanded=True):
+        render_ingestion_summary(ingestion_metadata)
+
+    st.subheader("Penjelasan Kolom Data")
+    st.caption("Setiap baris mewakili satu mahasiswa pada satu periode modul. Baris dibedakan "
+               "berdasarkan kombinasi id_student, code_module, dan code_presentation.")
     st.dataframe(build_dictionary(raw, df, target_mode), hide_index=True, width="stretch",
                  column_config={"Penjelasan Operasional": st.column_config.TextColumn(width="large")})
 
@@ -352,8 +436,8 @@ with tab2:
                     f"tertinggi: {esc(rate.idxmax())} ({rate.max():.1%})<br>"
                     f"terendah: {esc(rate.idxmin())} ({rate.min():.1%})",
                     status=gap <= threshold)
-        st.caption("Selisih maks–min tingkat kelulusan (Pass/Distinction) antar kelompok pada label asli; "
-                   "analog dengan DPD tetapi dihitung pada data, bukan prediksi.")
+        st.caption("Selisih antara tingkat kelulusan tertinggi dan terendah antar kelompok, dihitung dari label asli. "
+                   "Konsepnya sama dengan DPD, tetapi dihitung dari data, bukan dari hasil prediksi.")
 
     b1, b2 = st.columns(2)
     with b1:
@@ -364,7 +448,7 @@ with tab2:
         else:
             st.info("Tidak ada fitur numerik aktivitas pada dataset ini.")
     with b2:
-        st.markdown("##### Korelasi Pearson fitur numerik & label biner")
+        st.markdown("##### Korelasi Pearson antara fitur numerik dan label biner")
         corr_cols = [c for c in pp.NUMERIC_FEATURES if c in df.columns]
         if len(corr_cols) >= 1:
             corr_df = df[corr_cols].astype(float).assign(**{"lulus (biner)": fav.astype(float)})
@@ -402,7 +486,12 @@ with tab3:
     st.caption("  \n".join(notes))
 
     ctx, ctx_error = None, None
-    if not features:
+    if not st.session_state["experiment_started"]:
+        st.info(
+            "Overview dan EDA sudah tersedia. Pilih fitur serta konfigurasi lainnya, "
+            "lalu tekan **Jalankan Eksperimen** di sidebar untuk menyiapkan pipeline."
+        )
+    elif not features:
         ctx_error = "Pilih minimal satu fitur prediktor di tab Preprocessing."
     else:
         try:
@@ -412,7 +501,9 @@ with tab3:
         except ValueError as e:
             ctx_error = str(e)
 
-    if ctx_error:
+    if not st.session_state["experiment_started"]:
+        pass
+    elif ctx_error:
         st.error(ctx_error)
     else:
         n_tr, n_te, n_feat = len(ctx["train_idx"]), len(ctx["test_idx"]), len(features)
@@ -479,12 +570,12 @@ def hyperparameter_widgets(name: str) -> dict:
         return {"max_depth": st.slider("max_depth", 2, 30, d["max_depth"], key="hp_dt_depth")}
     if name == "Random Forest":
         return {"n_estimators": st.slider("n_estimators", 50, 500, d["n_estimators"], 50, key="hp_rf_n"),
-                "max_depth": st.slider("max_depth (0 = tanpa batas)", 0, 30, d["max_depth"], key="hp_rf_depth")}
+                "max_depth": st.slider("max_depth (isi 0 untuk tanpa batas)", 0, 30, d["max_depth"], key="hp_rf_depth")}
     if name == "Gradient Boosting":
         return {"n_estimators": st.slider("n_estimators", 50, 500, d["n_estimators"], 50, key="hp_gb_n"),
                 "learning_rate": st.select_slider("learning_rate", [0.01, 0.05, 0.1, 0.2, 0.3],
                                                   value=d["learning_rate"], key="hp_gb_lr"),
-                "max_depth": st.slider("max_depth (0 = tanpa batas)", 0, 15, d["max_depth"], key="hp_gb_depth")}
+                "max_depth": st.slider("max_depth (isi 0 untuk tanpa batas)", 0, 15, d["max_depth"], key="hp_gb_depth")}
     return {"n_neighbors": st.slider("n_neighbors (k)", 1, 50, d["n_neighbors"], key="hp_knn_k")}
 
 
@@ -502,9 +593,11 @@ with tab4:
     if ctx is None:
         st.info(ctx_error or "Lengkapi konfigurasi di tab Preprocessing terlebih dahulu.")
     else:
-        st.caption(f"Data latih **{len(ctx['train_idx']):,}** baris · data uji **{len(ctx['test_idx']):,}** "
-                   f"baris · {len(features)} fitur · split: {esc(split_desc)}")
-        models = st.multiselect("Algoritma", md.MODEL_NAMES, default=md.MODEL_NAMES)
+        st.caption(f"Data latih **{len(ctx['train_idx']):,}** baris, data uji **{len(ctx['test_idx']):,}** "
+                   f"baris, {len(features)} fitur, pembagian data {esc(split_desc)}.")
+        models = st.multiselect("Algoritma", md.MODEL_NAMES,
+                                default=["Logistic Regression", "Random Forest"],
+                                help="Algoritma lain bisa ditambahkan melalui menu pilihan ini.")
         params = {}
         with st.expander("Penyetelan hyperparameter dasar"):
             if models:
@@ -516,11 +609,11 @@ with tab4:
             params.setdefault(name, dict(md.DEFAULT_PARAMS[name]))
         cv_folds = st.slider("Jumlah lipatan Cross-Validation (K-Fold CV)", 3, 10, 5)
         st.caption("Gradient Boosting memakai HistGradientBoostingClassifier (scikit-learn). "
-                   "CV dilakukan dengan StratifiedKFold pada data latih saja; seluruh preprocessing "
+                   "CV dilakukan dengan StratifiedKFold pada data latih saja, dan seluruh preprocessing "
                    "di-fit ulang di setiap fold.")
         if "K-Nearest Neighbors" in models and scaler == "None":
-            st.warning("K-Nearest Neighbors berbasis jarak: tanpa scaling, fitur berskala besar "
-                       "(mis. total_vle_clicks) akan mendominasi.")
+            st.warning("K-Nearest Neighbors bekerja berdasarkan jarak. Tanpa scaling, fitur yang nilainya besar, "
+                       "misalnya total_vle_clicks, akan mendominasi.")
 
         if st.button("Latih & Evaluasi Model", type="primary", disabled=not models):
             progress = st.progress(0.0, text="Menyiapkan pelatihan...")
@@ -614,8 +707,8 @@ def render_evaluation(run: dict) -> None:
                              index=order.index(ref_default), key=f"ref::{sensitive_attr}::{sig_hash}",
                              help="Default: kelompok dengan tingkat kelulusan historis tertinggi di data latih.")
     if target_mode == "multiclass":
-        st.caption("Mode multi-kelas: metrik fairness dihitung pada hasil menguntungkan "
-                   "(label/prediksi Pass atau Distinction = 1).")
+        st.caption("Pada mode multi-kelas, metrik fairness dihitung dari hasil yang menguntungkan, yaitu "
+                   "label atau prediksi Pass dan Distinction.")
 
     audits = {n: mt.audit(yt_fav, pp.favorable(r["y_pred"], target_mode), groups)
               for n, r in results.items()}
@@ -640,20 +733,20 @@ def render_evaluation(run: dict) -> None:
 
     # ---- Audit model terpilih -----------------------------------------------
     by_group, summ = audits[model_name]
-    st.markdown(f"### Audit Fairness · {model_name} · atribut `{sensitive_attr}`")
+    st.markdown(f"### Audit Fairness {model_name} pada atribut `{sensitive_attr}`")
     fair = mt.is_fair(summ["DPD"], threshold)
     if np.isfinite(summ["DPD"]):
         status_banner(
             fair, "MODEL ADIL" if fair else "TERDETEKSI BIAS ALGORITMA",
-            f"Demographic Parity Difference = <b>{summ['DPD']:.3f}</b> "
-            f"{'≤' if fair else '>'} ambang {threshold:.2f} pada atribut <b>{esc(sensitive_attr)}</b> "
-            f"(data uji, {len(y_test):,} mahasiswa).")
+            f"Nilai Demographic Parity Difference sebesar <b>{summ['DPD']:.3f}</b> "
+            f"{'tidak melebihi' if fair else 'melebihi'} ambang {threshold:.2f} pada atribut <b>{esc(sensitive_attr)}</b>, "
+            f"dihitung dari data uji sebanyak {len(y_test):,} mahasiswa.")
     else:
-        st.info("DPD tidak dapat dihitung: data uji hanya memuat satu kelompok untuk atribut ini.")
+        st.info("DPD tidak dapat dihitung karena data uji hanya memuat satu kelompok untuk atribut ini.")
 
-    descriptions = {"DPD": "selisih maks–min selection rate antar kelompok",
-                    "EOD": "selisih maks–min true positive rate (TPR)",
-                    "EQOD": "maks(selisih TPR, selisih FPR)"}
+    descriptions = {"DPD": "Selisih selection rate tertinggi dan terendah antar kelompok.",
+                    "EOD": "Selisih true positive rate (TPR) tertinggi dan terendah antar kelompok.",
+                    "EQOD": "Nilai terbesar antara selisih TPR dan selisih FPR."}
     for col, key in zip(st.columns(3), mt.FAIRNESS_METRICS):
         with col:
             v = summ[key]
@@ -672,12 +765,12 @@ def render_evaluation(run: dict) -> None:
     small = [g for g in report.index if report.loc[g, "n"] < SMALL_GROUP]
     if small:
         st.caption(f"Kelompok dengan n < {SMALL_GROUP} di data uji ({', '.join(map(esc, small))}) "
-                   "menghasilkan estimasi yang tidak stabil; interpretasikan dengan hati-hati.")
+                   "menghasilkan estimasi yang tidak stabil, sehingga perlu dibaca dengan hati-hati.")
     chart(viz.subgroup_rates(report, reference), key="subgroup_rates")
 
     # ---- Confusion matrix per sub-kelompok ----------------------------------
     st.markdown("##### Confusion Matrix per Sub-Kelompok")
-    st.caption("Angka = jumlah mahasiswa; persentase dan warna = proporsi per baris (kelas aktual).")
+    st.caption("Angka menunjukkan jumlah mahasiswa. Persentase dan warna menunjukkan proporsi pada setiap baris, yaitu kelas aktual.")
     r = results[model_name]
     class_codes = sorted(labels)
     short = {0: "Berisiko", 1: "Lulus"} if target_mode == "binary" else labels
@@ -692,8 +785,9 @@ def render_evaluation(run: dict) -> None:
 
     # ---- Feature importance -------------------------------------------------
     st.markdown("##### Feature Importance")
-    st.caption("Permutation importance pada level fitur asli: rata-rata penurunan balanced accuracy "
-               "ketika satu fitur diacak (3 pengulangan, ≤2.000 sampel data uji). Berlaku untuk semua algoritma.")
+    st.caption("Permutation importance pada fitur asli, yaitu rata-rata penurunan balanced accuracy "
+               "ketika satu fitur diacak. Dihitung dengan 3 kali pengulangan dan paling banyak 2.000 sampel data uji. "
+               "Berlaku untuk semua algoritma.")
     chart(viz.feature_importance(r["importance"]), key=f"fi::{model_name}")
 
 
@@ -704,15 +798,15 @@ with tab5:
     elif not run or not run["results"]:
         st.info("Belum ada model. Latih model di tab **Modeling** dengan tombol **Latih & Evaluasi Model**.")
     elif run["signature"] != signature:
-        st.warning("Konfigurasi data/split/preprocessing berubah sejak pelatihan terakhir. Hasil lama "
-                   "disembunyikan agar tidak tertukar; latih ulang di tab **Modeling**.")
+        st.warning("Konfigurasi data, pembagian data, atau preprocessing berubah sejak pelatihan terakhir. Hasil lama "
+                   "disembunyikan agar tidak tertukar. Silakan latih ulang di tab **Modeling**.")
     else:
         render_evaluation(run)
 
     log = st.session_state["exp_log"]
     if log:
         st.divider()
-        with st.expander(f"Riwayat Eksperimen ({len(log)} baris) · bandingkan antar skenario split"):
+        with st.expander(f"Riwayat Eksperimen ({len(log)} baris), untuk membandingkan antar skenario pembagian data"):
             log_df = pd.DataFrame(log)
             base = ["Waktu", "Timing", "Split", "Target", "Imputasi", "Scaler", "n Latih", "n Uji", "Model",
                     "Accuracy", "Balanced Accuracy", "F1", "ROC-AUC"]
@@ -721,7 +815,7 @@ with tab5:
             st.dataframe(view.style.format("{:.3f}", subset=[c for c in view.columns
                                                              if pd.api.types.is_float_dtype(view[c])]),
                          hide_index=True, width="stretch")
-            st.caption(f"Kolom fairness ditampilkan untuk atribut `{sensitive_attr}`; "
+            st.caption(f"Kolom fairness ditampilkan untuk atribut `{sensitive_attr}`. "
                        "CSV unduhan memuat kelima atribut sensitif.")
             d1, d2 = st.columns([1, 4])
             d1.download_button("Unduh CSV", log_df.to_csv(index=False).encode("utf-8"),

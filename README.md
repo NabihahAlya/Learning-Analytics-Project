@@ -1,6 +1,6 @@
 # OULAD Fairness & Performance Data Mining Testbed
 
-Aplikasi web Streamlit untuk penelitian:
+Aplikasi web Streamlit untuk penelitian Tugas Sains Data Edukasi:
 
 > **Analisis Pengaruh Skenario Pembagian Data terhadap Algorithmic Fairness pada Sistem Prediksi
 > Performa Akademik Mahasiswa Berbasis Machine Learning**
